@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MSB Warranty Check</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <style>
+    :root{color-scheme:dark;--bg:#081518;--card:#0d2125;--line:#1e4046;--gold:#e5b84b;--mint:#5fe3b2;--red:#ff7070;--text:#ddeDE8;--muted:#7fa09a}
+    *{box-sizing:border-box} body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(120% 90% at 50% 0%,#133036,#081518 70%);font:16px/1.5 "Segoe UI",sans-serif;color:var(--text)}
+    .card{width:min(460px,100%);border:1px solid var(--line);border-radius:18px;background:var(--card);padding:28px;text-align:center;box-shadow:0 24px 70px #0007}
+    .logo{width:58px;height:58px;margin:0 auto 12px;border-radius:14px;object-fit:contain;background:#081518}
+    h1{font-size:20px;margin:8px 0;color:var(--gold)} h2{font-size:20px;margin:4px 0} #days{font-size:72px;line-height:1;color:var(--mint);font-weight:800;margin:18px 0 4px} #days.expired{color:var(--red)}
+    .label{color:var(--muted)} .details{margin-top:20px;border-top:1px solid var(--line);padding-top:16px;display:grid;gap:8px;text-align:left}.row{display:flex;justify-content:space-between;gap:12px}.row span:first-child{color:var(--muted)}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <img class="logo" src="assets/icon.png" alt="MSB Tech Solutions"><h1>MSB Tech Solutions</h1><h2>Warranty Status</h2>
+    <div id="loading" class="label">Checking warranty...</div>
+    <div id="result" hidden><div id="days">-</div><div id="dayLabel" class="label">days remaining</div>
+      <div class="details"><div class="row"><span>Device ID</span><b id="deviceId">-</b></div><div class="row"><span>Customer</span><b id="customer">-</b></div><div class="row"><span>Device</span><b id="device">-</b></div><div class="row"><span>Expires</span><b id="expires">-</b></div><div class="row"><span>Status</span><b id="status">-</b></div></div>
+    </div>
+  </main>
+  <script>
+    const id=new URLSearchParams(location.search).get('id');
+    const base='https://firestore.googleapis.com/v1/projects/msbtechsolutionsapp/databases/(default)/documents';
+    const dec=f=>{const k=Object.keys(f)[0],v=f[k];return k==='integerValue'?Number(v):v};
+    async function load(){try{const res=await fetch(base+'/warranty',{cache:'no-store'});if(!res.ok)throw new Error('Unable to read warranty');const docs=(await res.json()).documents||[];const row=docs.map(d=>({id:d.name.split('/').pop(),...Object.fromEntries(Object.entries(d.fields||{}).map(([k,v])=>[k,dec(v)]))})).find(x=>x.device_id===id||x.id===id);document.querySelector('#loading').hidden=true;if(!row){document.querySelector('#loading').textContent='Warranty not found';document.querySelector('#loading').hidden=false;return}document.querySelector('#result').hidden=false;const expire=row.expire||'';const toUtcDay=s=>{const [y,m,d]=(s||'').split('-').map(Number);return Date.UTC(y||0,(m||1)-1,d||1)};const today=new Date();const todayUtc=Date.UTC(today.getFullYear(),today.getMonth(),today.getDate());const remaining=Math.max(0,Math.round((toUtcDay(expire)-todayUtc)/86400000));const expired=toUtcDay(expire)<todayUtc;document.querySelector('#days').textContent=expired?'Expired':remaining;document.querySelector('#days').classList.toggle('expired',expired);document.querySelector('#dayLabel').textContent=expired?'Warranty expired':'days remaining';document.querySelector('#deviceId').textContent=row.device_id||'-';document.querySelector('#customer').textContent=row.name||'-';document.querySelector('#device').textContent=row.device||'-';document.querySelector('#expires').textContent=expire||'-';document.querySelector('#status').textContent=expired?'Expired':(row.status||'Active')}catch(e){document.querySelector('#loading').textContent=e.message}}
+    load();
+  </script>
+</body>
+</html>
