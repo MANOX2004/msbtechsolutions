@@ -9,6 +9,10 @@ import webview, serial, serial.tools.list_ports as lp
 from fb import FB
 from config import ADMIN
 ROOT=os.path.dirname(os.path.abspath(__file__)); CFG=os.path.join(os.environ.get("APPDATA",ROOT),"MSBTech.json")
+APP_VERSION="1.2"
+UPDATE_REPO="MANOX2004/msbtechsolutions"
+UPDATE_FILES={"main.py","fb.py","config.example.py","requirements.txt"}
+UPDATE_DIRS={"assets","public","web"}
 CHIPS={0x1A86:"CH340",0x10C4:"CP2102",0x0403:"USB Serial"}
 BOARDS={"Arduino Uno":"arduino:avr:uno","Arduino Nano":"arduino:avr:nano","Wemos D1 R2 & mini":"esp8266:esp8266:d1_mini","Wemos D1 R1":"esp8266:esp8266:d1","ESP8266":"esp8266:esp8266:d1_mini","ESP8266 NodeMCU":"esp8266:esp8266:nodemcuv2"}
 def safe(f):
@@ -34,6 +38,48 @@ class Api:
         try: return json.load(open(CFG))
         except Exception: return {}
     def set_cfg(s,c): d=s.get_cfg(); d.update(c); json.dump(d,open(CFG,"w")); return True
+    @safe
+    def check_for_updates(s):
+        response=requests.get(f"https://api.github.com/repos/{UPDATE_REPO}/tags?per_page=100",timeout=10)
+        response.raise_for_status()
+        versions=[]
+        for item in response.json():
+            tag=item.get("name","")
+            match=re.fullmatch(r"[vV]?(\d+)\.(\d+)(?:\.(\d+))?",tag)
+            if match:
+                versions.append((tuple(int(part or 0) for part in match.groups()),tag))
+        current=tuple(int(part) for part in APP_VERSION.split("."))
+        current=current+(0,)*(3-len(current))
+        latest=max(versions,default=(current,"V"+APP_VERSION),key=lambda item:item[0])
+        return {"current":APP_VERSION,"latest":latest[1].lstrip("vV"),"tag":latest[1],"available":latest[0]>current}
+    @safe
+    def apply_update(s,tag):
+        if getattr(sys,"frozen",False): raise RuntimeError("Automatic updates are available for the Python app only")
+        if not re.fullmatch(r"[vV]?\d+\.\d+(?:\.\d+)?",tag): raise ValueError("Invalid update version")
+        response=requests.get(f"https://api.github.com/repos/{UPDATE_REPO}/zipball/{tag}",timeout=90)
+        response.raise_for_status()
+        staging=tempfile.mkdtemp(prefix="msb-update-")
+        try:
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                for member in archive.infolist():
+                    parts=member.filename.replace("\\","/").split("/")
+                    if len(parts)<2 or ".." in parts or member.is_dir(): continue
+                    relative=parts[1:]
+                    if relative[0] not in UPDATE_DIRS and not (len(relative)==1 and relative[0] in UPDATE_FILES): continue
+                    destination=os.path.abspath(os.path.join(staging,*relative))
+                    if os.path.commonpath((staging,destination))!=staging: continue
+                    os.makedirs(os.path.dirname(destination),exist_ok=True)
+                    with archive.open(member) as source, open(destination,"wb") as target: shutil.copyfileobj(source,target)
+            if not os.path.isfile(os.path.join(staging,"main.py")): raise RuntimeError("The update archive is incomplete")
+            for name in os.listdir(staging):
+                source=os.path.join(staging,name); destination=os.path.join(ROOT,name)
+                if os.path.isdir(source): shutil.copytree(source,destination,dirs_exist_ok=True)
+                else: shutil.copy2(source,destination)
+        finally:
+            shutil.rmtree(staging,ignore_errors=True)
+        flags=(0x00000008|0x00000200) if os.name=="nt" else 0
+        subprocess.Popen([sys.executable,os.path.join(ROOT,"main.py")],cwd=ROOT,close_fds=True,creationflags=flags)
+        return True
     # auth + data
     @safe
     def sign_in(s,email,pw): FB.sign_in(email,pw); s._admin=email.lower()==ADMIN; return {"admin":s._admin,"email":email}
